@@ -1131,7 +1131,9 @@ func ExampleDB_View() {
 	// John's last name is doe.
 }
 
-func ExampleDB_Begin_ReadOnly() {
+// ExampleDB_Begin demonstrates opening a read-only transaction with
+// DB.Begin(false) and iterating over a bucket.
+func ExampleDB_Begin() {
 	// Open the database.
 	db, err := bolt.Open(tempfile(), 0666, nil)
 	if err != nil {

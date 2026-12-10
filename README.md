@@ -572,7 +572,53 @@ Or you can open your browser to `http://localhost/backup` and it will download
 automatically.
 
 If you want to backup to another file you can use the `Tx.CopyFile()` helper
-function.
+function. `CopyFile()` publishes the backup atomically: it copies the snapshot
+to a temporary file in the same directory and renames it over the destination
+once the copy is complete, so an interrupted copy never truncates an existing
+backup at the target path.
+
+### Atomic, cancellable snapshot backups
+
+When a backup is copied over a path that already holds a previous backup,
+copying directly to that path (for example with a plain
+`os.Create` + `Tx.WriteTo`) truncates the previous backup before the new copy
+is complete. A failure or cancellation mid-copy then leaves a half-written
+database at the backup path.
+
+`Tx.Backup()` fixes this by publishing a transaction's snapshot through a
+staging file and an atomic rename:
+
+```go
+// The backup corresponds exactly to the read transaction tx.
+err := db.View(func(tx *bolt.Tx) error {
+    ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+    defer cancel()
+
+    // Copy tx's snapshot to a temp file next to /backups/db.db and atomically
+    // rename it into place on success.
+    return tx.Backup(ctx, "/backups/db.db", 0600)
+})
+```
+
+The guarantees are:
+
+- The snapshot bytes are exactly the view of the read transaction that
+  initiated the copy; other writer transactions can keep committing while the
+  backup runs.
+- The new snapshot is written to a unique temporary file in the destination
+  directory, synced, and only then renamed over the target path. The rename is
+  atomic, so concurrent readers of the path see either the complete old backup
+  or the complete new backup — never a partial file.
+- If `ctx` is canceled (the copy stops between 1 MiB chunks) or any I/O step
+  fails, the staging file is removed and the existing file at the target path
+  is left untouched. The call returns the context error (typically
+  `context.Canceled`), and the previous backup still opens as a valid Bolt
+  database.
+- On success the target path is the complete new backup.
+
+A database-level convenience wrapper is available as `DB.Backup(ctx, path, mode)`
+(and `DB.SnapshotBackup`), which opens the read transaction for you.
+`Tx.CopyFileContext` and `Tx.SnapshotBackup` are aliases for `Tx.Backup`.
 
 
 ### Statistics
