@@ -115,6 +115,13 @@ type DB struct {
 	batchMu sync.Mutex
 	batch   *batch
 
+	// batchOnceMu protects batchOnce, the coalescing queue used by the
+	// non-replaying BatchOnce mode. It is kept separate from batchMu so
+	// that the original Batch path (which may replay callbacks) is
+	// completely unaffected.
+	batchOnceMu sync.Mutex
+	batchOnce   *batchOnce
+
 	rwlock   sync.Mutex   // Allows only one writer at a time.
 	metalock sync.Mutex   // Protects meta page access.
 	mmaplock sync.RWMutex // Protects mmap access during remapping.

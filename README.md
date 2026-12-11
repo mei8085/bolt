@@ -49,6 +49,7 @@ Shopify and Heroku use Bolt-backed services every day.
     - [Read-write transactions](#read-write-transactions)
     - [Read-only transactions](#read-only-transactions)
     - [Batch read-write transactions](#batch-read-write-transactions)
+      - [Non-replaying batch writes (BatchOnce)](#non-replaying-batch-writes-batchonce)
     - [Managing transactions manually](#managing-transactions-manually)
   - [Using buckets](#using-buckets)
   - [Using key/value pairs](#using-keyvalue-pairs)
@@ -218,6 +219,37 @@ if err != nil {
 }
 fmt.Println("Allocated ID %d", id)
 ```
+
+#### Non-replaying batch writes (`BatchOnce`)
+
+`DB.BatchOnce()` coalesces concurrent calls into batch groups the same
+way as `Batch()`, but uses a different commit boundary: every callback
+is executed **exactly once**, and each request runs in its own
+transaction. If one request returns an error or panics, only that
+request's transaction is rolled back — its writes are never published
+and its caller receives the error. The other requests in the same
+group commit independently and persist, so a successful `BatchOnce`
+return remains visible after closing and reopening the database.
+
+Because callbacks are never replayed, non-idempotent side effects
+(external messages, counters, service calls) happen at most once per
+logical request even when a sibling request fails:
+
+```go
+err := db.BatchOnce(func(tx *bolt.Tx) error {
+	// This function runs exactly one time for this BatchOnce call.
+	...
+	return nil
+})
+```
+
+A caller receives `nil` only after its own transaction commits; commit
+or rollback failures are always reported to that caller, so a rolled-back
+request can never produce a false success notification. Long-running
+read transactions keep their own snapshot version across concurrent
+`BatchOnce` commits. `BatchNoReplay` is an explicit synonym for
+`BatchOnce`. The original `Batch()` behavior, including callback replay
+and its idempotency requirement, is unchanged.
 
 
 #### Managing transactions manually
