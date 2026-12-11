@@ -29,7 +29,10 @@ func init() {
 	flag.IntVar(&qmaxitems, "quick.maxitems", 1000, "")
 	flag.IntVar(&qmaxksize, "quick.maxksize", 1024, "")
 	flag.IntVar(&qmaxvsize, "quick.maxvsize", 1024, "")
-	flag.Parse()
+	// NOTE: Do not call flag.Parse() here. The testing package registers its
+	// -test.* flags after package initialization on modern Go toolchains, so
+	// parsing os.Args during init would reject them and abort the test binary.
+	// The generated test main parses the command line once all flags exist.
 	fmt.Fprintln(os.Stderr, "seed:", qseed)
 	fmt.Fprintf(os.Stderr, "quick settings: count=%v, items=%v, ksize=%v, vsize=%v\n", qcount, qmaxitems, qmaxksize, qmaxvsize)
 }

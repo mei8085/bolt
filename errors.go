@@ -16,6 +16,11 @@ var (
 	// This typically occurs when a file is not a bolt database.
 	ErrInvalid = errors.New("invalid database")
 
+	// ErrMetaCorrupt is returned by the meta page diagnostics when both meta
+	// pages are invalid so there is no usable commit to read. It is the same
+	// error as ErrInvalid.
+	ErrMetaCorrupt = ErrInvalid
+
 	// ErrVersionMismatch is returned when the data file was created with a
 	// different version of Bolt.
 	ErrVersionMismatch = errors.New("version mismatch")

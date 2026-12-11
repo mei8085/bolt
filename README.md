@@ -61,6 +61,7 @@ Shopify and Heroku use Bolt-backed services every day.
   - [Database backups](#database-backups)
   - [Statistics](#statistics)
   - [Read-Only Mode](#read-only-mode)
+  - [Meta page diagnostics](#meta-page-diagnostics)
   - [Mobile Use (iOS/Android)](#mobile-use-iosandroid)
 - [Resources](#resources)
 - [Comparison with other databases](#comparison-with-other-databases)
@@ -623,6 +624,75 @@ if err != nil {
 	log.Fatal(err)
 }
 ```
+
+### Meta page diagnostics
+
+Bolt keeps two meta pages. Every commit is written to the meta page selected by
+the transaction id, and on open Bolt uses the page with the highest transaction
+id that still passes validation. If the newer page is damaged, Bolt silently
+falls back to the older one: the database still opens, but it opens at an
+earlier commit. Normally the caller has no way to tell this apart from the
+ordinary alternation between the two pages.
+
+`DB.MetaDiagnostics()` exposes that decision without changing anything:
+
+```go
+d, err := db.MetaDiagnostics()
+if err != nil {
+	log.Fatal(err)
+}
+
+fmt.Println("meta0 valid:", d.Meta0.Valid, "txid:", d.Meta0.TxID)
+fmt.Println("meta1 valid:", d.Meta1.Valid, "txid:", d.Meta1.TxID)
+fmt.Println("reading commit:", d.SelectedTxID, "from page:", d.SelectedPageID)
+fmt.Println("reason:", d.Reason, "fallback:", d.Fallback)
+```
+
+`Reason` is one of:
+
+- `bolt.MetaSelectionAlternating` — both pages are valid and the newest commit
+  was used. This is the normal, healthy case.
+- `bolt.MetaSelectionNewest` — the older page is damaged but the newest commit is
+  intact, so the newest commit is still being read.
+- `bolt.MetaSelectionFallback` — the newest page is damaged and Bolt fell back to
+  the older commit. `Fallback` is `true` and `SelectedTxID` is an earlier commit
+  than was last written.
+- `bolt.MetaSelectionNone` — neither page is valid; the call returns `ErrInvalid`
+  and the per-page errors are available in `Meta0.Err` and `Meta1.Err`.
+
+The same decision can be inspected without opening the database, for example
+from a recovery or monitoring tool. `bolt.DiagnoseMeta()` opens the file
+read-only (never creating it) and reads only the two meta page headers:
+
+```go
+d, err := bolt.DiagnoseMeta("my.db", nil)
+if err == bolt.ErrInvalid {
+	// Both meta pages are unreadable; d still describes each page.
+}
+```
+
+When several checks must agree, open a `MetaDiagnoser`, which keeps a single
+shared file lock for its lifetime:
+
+```go
+d, err := bolt.OpenMetaDiagnoser("my.db", nil)
+if err != nil {
+	log.Fatal(err)
+}
+defer d.Close()
+
+first, _ := d.Diagnostics()
+// ... no writer can commit while the lock is held ...
+second, _ := d.Diagnostics() // same selection as first
+```
+
+Diagnostics only read the metadata needed to select the recovery page; they do
+not memory-map the data, modify the file, or load the freelist. `DB.MetaDiagnostics()`
+takes the database's meta lock plus an mmap read lock; `DiagnoseMeta` and
+`MetaDiagnoser` take a shared read-only file lock, so repeated checks observe the
+same selection until the lock is released and a writer commits. Both honor
+`Options.Timeout` and return `bolt.ErrTimeout` rather than blocking forever when
+the database is held open for writing.
 
 ### Mobile Use (iOS/Android)
 
